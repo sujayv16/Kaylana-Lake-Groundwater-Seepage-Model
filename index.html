@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kaylana Lake Seepage Documentary Simulator</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background-color: #1e272e;
+            color: #d2dae2;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            background: #2d3436;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            max-width: 1000px;
+            width: 100%;
+        }
+        h1 { text-align: center; margin-top: 0; color: #0984e3; text-transform: uppercase; letter-spacing: 1px; }
+        
+        /* The Narrator / Subtitle Box */
+        .narrator-box {
+            background: rgba(9, 132, 227, 0.1);
+            border-left: 5px solid #0984e3;
+            padding: 15px;
+            margin-bottom: 20px;
+            font-size: 1.2em;
+            font-weight: 500;
+            color: #74b9ff;
+            min-height: 30px;
+            display: flex;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+
+        .layout-grid {
+            display: grid;
+            grid-template-columns: 250px 1fr;
+            gap: 20px;
+        }
+
+        /* Controls Panel */
+        .controls {
+            background: #353b48;
+            padding: 20px;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .control-group label { display: block; margin-bottom: 8px; font-weight: bold; color: #dfe6e9; }
+        input[type="range"] { width: 100%; cursor: pointer; }
+        .value-display { float: right; color: #00cec9; font-weight: bold; }
+        
+        .radio-group label {
+            display: block;
+            margin-bottom: 10px;
+            cursor: pointer;
+            padding: 8px;
+            background: #2d3436;
+            border-radius: 4px;
+            border: 1px solid #636e72;
+            transition: 0.2s;
+        }
+        .radio-group label:hover { background: #40407a; }
+        .radio-group input { margin-right: 10px; }
+
+        /* Simulation Canvas */
+        .simulation-area { display: flex; flex-direction: column; gap: 20px; }
+        canvas#simCanvas {
+            width: 100%;
+            height: 350px;
+            background: #ecf0f1;
+            border-radius: 8px;
+            cursor: pointer;
+            border: 2px solid #636e72;
+        }
+
+        /* Graph Area */
+        .chart-container {
+            position: relative;
+            height: 250px;
+            width: 100%;
+            background: #fff;
+            border-radius: 8px;
+            padding: 10px;
+            box-sizing: border-box;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Kaylana Lake Groundwater Seepage Model</h1>
+    
+    <div class="narrator-box" id="narratorText">
+        Adjust the water level to begin the simulation.
+    </div>
+
+    <div class="layout-grid">
+        <div class="controls">
+            <div class="control-group">
+                <label>Lake Water Level (Pressure) <span class="value-display" id="wlValue">50%</span></label>
+                <input type="range" id="waterLevel" min="0" max="100" value="50">
+            </div>
+
+            <div class="control-group">
+                <label>Drag fractures on the map to move them. <br><br>Selected Fracture Width <span class="value-display" id="fwValue">Medium</span></label>
+                <input type="range" id="fracWidth" min="1" max="3" value="2">
+            </div>
+
+            <div class="control-group radio-group">
+                <label style="color: #b2bec3; font-size: 0.9em; margin-bottom: 15px;">Select Geophysical Method to view graph:</label>
+                <label><input type="radio" name="method" value="VLF" checked> <b>VLF-EM</b><br><span style="font-size:0.8em; color:#a4b0be;">Finds conductive wet cracks.</span></label>
+                <label><input type="radio" name="method" value="SP"> <b>Self-Potential (SP)</b><br><span style="font-size:0.8em; color:#a4b0be;">Detects electrical voltage of moving water.</span></label>
+                <label><input type="radio" name="method" value="RES"> <b>Resistivity (VES)</b><br><span style="font-size:0.8em; color:#a4b0be;">Maps areas of low electrical resistance.</span></label>
+            </div>
+        </div>
+
+        <div class="simulation-area">
+            <canvas id="simCanvas" width="700" height="350"></canvas>
+            <div class="chart-container">
+                <canvas id="graphCanvas"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- State Variables ---
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    const width = canvas.width;
+    const height = canvas.height;
+
+    let waterLevel = 50;
+    let fractures = [
+        { x: 300, width: 2 },
+        { x: 450, width: 1 }
+    ];
+    let selectedFracture = 0;
+    let isDragging = false;
+    let method = 'VLF';
+    
+    // Accumulation logic
+    let seepageVolume = 0;
+
+    // Particle system for water flow
+    let particles = [];
+
+    // Subtitle Logic
+    const narrator = document.getElementById('narratorText');
+    function updateNarrator() {
+        if (waterLevel < 10) {
+            narrator.innerHTML = "Lake levels are low. Hydrostatic pressure is insufficient to force water through the bedrock fractures.";
+        } else if (waterLevel < 60) {
+            narrator.innerHTML = "Moderate pressure from the canal forces water down into tectonic fractures. Notice how water travels horizontally once it hits the compact bedrock.";
+        } else {
+            narrator.innerHTML = "<span style='color: #ff7675;'>CRITICAL PRESSURE:</span> High artificial water levels force massive amounts of water into the fracture network, rapidly flooding the subsurface beneath Jodhpur's foundations.";
+        }
+    }
+
+    // --- Chart.js Setup ---
+    const ctxGraph = document.getElementById('graphCanvas').getContext('2d');
+    const chart = new Chart(ctxGraph, {
+        type: 'line',
+        data: {
+            labels: Array.from({length: width}, (_, i) => i),
+            datasets: [{
+                label: 'Signal', data: [],
+                borderColor: '#0984e3', backgroundColor: 'rgba(9, 132, 227, 0.2)',
+                borderWidth: 2, pointRadius: 0, fill: true, tension: 0.3
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, animation: false,
+            scales: {
+                x: { display: false },
+                y: { title: { display: true, text: 'Signal Strength' }, min: 0, max: 100 }
+            },
+            plugins: { legend: { display: false }, tooltip: { enabled: false } }
+        }
+    });
+
+    // --- Drawing the Scene ---
+    function draw() {
+        ctx.clearRect(0, 0, width, height);
+
+        // 1. Sky
+        ctx.fillStyle = '#81ecec';
+        ctx.fillRect(0, 0, width, 50);
+
+        // 2. Geological Strata
+        // Surface Soil
+        ctx.fillStyle = '#e1b12c'; ctx.fillRect(0, 50, width, 40);
+        ctx.fillStyle = '#2f3640'; ctx.font = '12px Arial'; ctx.fillText("Surface Soil", 10, 80);
+        
+        // Weathered Rhyolite
+        ctx.fillStyle = '#b08d6a'; ctx.fillRect(0, 90, width, 160);
+        ctx.fillStyle = '#ecf0f1'; ctx.fillText("Fractured Rhyolite (Permeable)", 10, 110);
+        
+        // Compact Rhyolite (Bedrock)
+        ctx.fillStyle = '#57606f'; ctx.fillRect(0, 250, width, height - 250);
+        ctx.fillStyle = '#ecf0f1'; ctx.fillText("Compact Bedrock (Impermeable)", 10, 270);
+
+        // 3. Lake (Dynamic)
+        const lakeSurfaceY = 50 + ((100 - waterLevel) / 100) * 40; 
+        ctx.fillStyle = 'rgba(9, 132, 227, 0.8)';
+        ctx.beginPath();
+        ctx.moveTo(0, lakeSurfaceY);
+        ctx.lineTo(200, lakeSurfaceY);
+        ctx.lineTo(150, 150); // Lake bed slopes down
+        ctx.lineTo(0, 150);
+        ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = '14px Arial'; ctx.fillText("Kaylana Lake", 20, lakeSurfaceY + 20);
+
+        // 4. Jodhpur City
+        ctx.fillStyle = '#7f8c8d';
+        ctx.fillRect(550, 10, 40, 40); ctx.fillRect(600, -10, 45, 60); ctx.fillRect(655, 20, 35, 30);
+        ctx.fillStyle = '#2d3436'; ctx.fillText("Jodhpur City", 580, 45);
+
+        // 5. Seepage Pool (Accumulation under city)
+        // Volume grows based on water level, maxes out visually
+        seepageVolume += (waterLevel / 100) * 0.5;
+        if(seepageVolume > 80) seepageVolume = 80; // Cap visual height
+        if(waterLevel < 10) seepageVolume *= 0.99; // Slowly drain if pressure drops
+
+        if (seepageVolume > 0) {
+            ctx.fillStyle = `rgba(0, 206, 201, 0.7)`;
+            // Draw pool sitting on top of the compact bedrock
+            ctx.fillRect(450, 250 - seepageVolume, 250, seepageVolume);
+            ctx.fillStyle = '#fff'; ctx.fillText("Seepage Accumulation", 500, 240);
+        }
+
+        // 6. Fractures
+        fractures.forEach((frac, idx) => {
+            ctx.strokeStyle = (idx === selectedFracture) ? '#d63031' : '#2d3436';
+            ctx.lineWidth = frac.width * 4;
+            ctx.beginPath();
+            ctx.moveTo(frac.x, 90);
+            ctx.lineTo(frac.x - 5, 150);
+            ctx.lineTo(frac.x + 5, 200);
+            ctx.lineTo(frac.x, 250);
+            ctx.stroke();
+
+            // Drag handle at top
+            ctx.fillStyle = (idx === selectedFracture) ? '#d63031' : '#636e72';
+            ctx.fillRect(frac.x - 10, 85, 20, 10);
+        });
+
+        // 7. Water Particles (The Animation)
+        ctx.fillStyle = '#74b9ff';
+        particles.forEach(p => {
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+        });
+    }
+
+    // --- Particle Physics & Flow Logic ---
+    function updateParticles() {
+        // Spawn
+        if (waterLevel > 10) {
+            fractures.forEach(frac => {
+                // Spawn rate depends on fracture width and water pressure
+                if (Math.random() < (waterLevel / 100) * (frac.width * 0.15)) {
+                    particles.push({
+                        x: 100 + Math.random() * 50, // Spawn inside lake
+                        y: 130 + Math.random() * 10,
+                        state: 'lake',
+                        targetFrac: frac.x,
+                        size: 2 + frac.width
+                    });
+                }
+            });
+        }
+
+        // Movement
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            
+            if (p.state === 'lake') {
+                // Move right horizontally through the top rock towards the fracture
+                p.x += 2 + (waterLevel/50);
+                if (p.x >= p.targetFrac) { p.state = 'falling'; p.x = p.targetFrac; }
+            } 
+            else if (p.state === 'falling') {
+                // Fall down the fracture
+                p.y += 3 + (waterLevel/30);
+                // Wiggle to simulate rough crack
+                p.x += (Math.random() - 0.5) * 4; 
+                // Hit compact bedrock
+                if (p.y >= 250) { p.state = 'pooling'; p.y = 248; }
+            } 
+            else if (p.state === 'pooling') {
+                // Flow right along the top of the compact bedrock towards the city
+                p.x += 1.5;
+                // Once it reaches the city zone, remove it (it contributes to the seepage volume)
+                if (p.x > 500 + Math.random() * 150) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+    }
+
+    // --- Dynamic Graph Calculation ---
+    function updateGraph() {
+        const data = [];
+        const pressure = waterLevel / 100;
+        
+        for (let x = 0; x < width; x++) {
+            let y = 0;
+            if (method === 'VLF') {
+                let base = 10; let spike = 0;
+                fractures.forEach(f => { spike += (40 * f.width) * Math.exp(-Math.pow(x - f.x, 2) / 1000); });
+                y = base + spike;
+            } else if (method === 'SP') {
+                // SP requires flowing water (pressure)
+                let base = 5; let spike = 0;
+                fractures.forEach(f => { spike += (30 * f.width * pressure) * Math.exp(-Math.pow(x - f.x, 2) / 600); });
+                y = base + spike;
+            } else if (method === 'RES') {
+                let base = 900; let dip = 0;
+                fractures.forEach(f => { dip += (300 * f.width * (0.3 + pressure*0.7)) * Math.exp(-Math.pow(x - f.x, 2) / 1500); });
+                y = base - dip;
+            }
+            data.push(y);
+        }
+
+        chart.data.datasets[0].data = data;
+        
+        // Update Graph Styles based on method
+        if (method === 'RES') {
+            chart.options.scales.y.max = 1000;
+            chart.options.scales.y.title.text = 'Resistivity (Ohm-m)';
+            chart.data.datasets[0].borderColor = '#e17055';
+            chart.data.datasets[0].backgroundColor = 'rgba(225, 112, 85, 0.2)';
+        } else if (method === 'SP') {
+            chart.options.scales.y.max = 100;
+            chart.options.scales.y.title.text = 'Self-Potential (mV)';
+            chart.data.datasets[0].borderColor = '#6c5ce7';
+            chart.data.datasets[0].backgroundColor = 'rgba(108, 92, 231, 0.2)';
+        } else {
+            chart.options.scales.y.max = 150;
+            chart.options.scales.y.title.text = 'VLF Signal Strength';
+            chart.data.datasets[0].borderColor = '#00b894';
+            chart.data.datasets[0].backgroundColor = 'rgba(0, 184, 148, 0.2)';
+        }
+        chart.update();
+    }
+
+    // --- Interaction Listeners ---
+    document.getElementById('waterLevel').addEventListener('input', (e) => {
+        waterLevel = e.target.value;
+        document.getElementById('wlValue').innerText = waterLevel + '%';
+        updateNarrator();
+        updateGraph();
+    });
+
+    document.getElementById('fracWidth').addEventListener('input', (e) => {
+        if(fractures[selectedFracture]) {
+            fractures[selectedFracture].width = parseInt(e.target.value);
+            const labels = ["Narrow", "Medium", "Wide"];
+            document.getElementById('fwValue').innerText = labels[e.target.value - 1];
+            updateGraph();
+        }
+    });
+
+    document.querySelectorAll('input[name="method"]').forEach(r => r.addEventListener('change', (e) => {
+        method = e.target.value;
+        updateGraph();
+    }));
+
+    // Mouse Dragging for Fractures
+    canvas.addEventListener('mousedown', (e) => {
+        const mx = e.clientX - canvas.getBoundingClientRect().left;
+        let found = fractures.findIndex(f => Math.abs(f.x - mx) < 25);
+        if(found !== -1) {
+            isDragging = true;
+            selectedFracture = found;
+            document.getElementById('fracWidth').value = fractures[found].width;
+            const labels = ["Narrow", "Medium", "Wide"];
+            document.getElementById('fwValue').innerText = labels[fractures[found].width - 1];
+        }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+        if (isDragging) {
+            let newX = e.clientX - canvas.getBoundingClientRect().left;
+            // Constrain movement to the rock area
+            if(newX < 250) newX = 250; 
+            if(newX > 500) newX = 500;
+            fractures[selectedFracture].x = newX;
+            updateGraph();
+        }
+    });
+
+    canvas.addEventListener('mouseup', () => isDragging = false);
+    canvas.addEventListener('mouseleave', () => isDragging = false);
+
+    // --- Main Loop ---
+    function loop() {
+        updateParticles();
+        draw();
+        requestAnimationFrame(loop);
+    }
+
+    // Init
+    updateNarrator();
+    updateGraph();
+    loop();
+</script>
+
+</body>
+</html>
