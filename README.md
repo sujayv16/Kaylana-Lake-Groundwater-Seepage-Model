@@ -12,7 +12,7 @@ Through this project, we explored how a major water resource that supports urban
 https://sujayv16.github.io/Kaylana-Lake-Groundwater-Seepage-Model/
 
 ### Documentary Video
-PASTE_YOUTUBE_LINK_HERE
+https://www.youtube.com/watch?v=YP4e2XscWgE
 
 ---
 
